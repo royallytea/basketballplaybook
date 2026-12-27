@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Basketball playbook</title>
+<meta name="claude:search" content="A basketball coaching whiteboard. Drag players and the ball to draw a play step by step, watch it animate on a half court, and save it as a video.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f5;--ink:#14233b;--card:#fff;--line:#c5ccd8;--hi:#c8461b;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101a2c;--ink:#e8edf6;--card:#1b2942;--line:#3a4a68;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101a2c;--ink:#e8edf6;--card:#1b2942;--line:#3a4a68;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px Barlow,system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:12px}
+h1{font:700 30px 'Barlow Condensed',sans-serif;margin:0 0 8px}
+.r{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;align-items:center}
+button,select,input{font:600 15px Barlow,system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+button{cursor:pointer}button:disabled{opacity:.4}
+button.on{background:var(--ink);color:var(--bg)}
+.go{background:var(--hi);color:#fff;border-color:var(--hi)}
+input,select{flex:1;min-width:0}
+canvas{width:auto;max-width:100%;max-height:85vh;margin:auto;display:block;touch-action:none;border-radius:8px}
+p{margin:8px 0;line-height:1.45}
+</style></head><body><main>
+<h1>Basketball playbook</h1>
+<div class="r"><select id="list" aria-label="Saved plays"></select><button id="new">New play</button><button id="del">Delete play</button></div>
+<div class="r"><input id="name" aria-label="Play name"></div>
+<canvas id="c" width="1160" height="1160"></canvas>
+<div class="r" id="steps"></div>
+<div class="r"><button id="add">Add next step</button><button id="rm">Remove step</button><button id="def">Show defense</button><button id="size">Show full court</button></div>
+<div class="r"><button id="play" class="go">Play animation</button><select id="speed" aria-label="Speed"><option value="2000">Slow</option><option value="1300" selected>Normal</option><option value="800">Fast</option></select><button id="vid">Save video</button></div>
+<div class="r"><button id="scr">Screen (tap a player first)</button><button id="opt">Add pass option</button></div>
+<div class="r"><select id="tm" aria-label="Selected player's timing"><option value="">Timing: whole step</option><option value="fast">Timing: goes first, arrives early</option><option value="late">Timing: waits, then goes</option></select></div>
+<div class="r" id="turn" hidden><button id="ccw" aria-label="Turn screen left">↺ 15°</button><span id="deg"></span><button id="cw" aria-label="Turn screen right">↻ 15°</button></div>
+<p>Solid arrow: cut. Squiggle: dribble. Dashed arrow: pass (faded: another option). Bar: screen.</p>
+<div class="r"><button id="exp">Export plays</button><button id="imp">Import plays</button><input type="file" id="file" accept=".json" hidden></div>
+<p id="msg" role="status">Drag players to their starting spots. Drop the ball on a player to give it to them, then add the next step.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+const start=()=>({o:[[250,330],[90,260],[410,260],[60,70],[330,110]],d:[[250,285],[120,230],[380,230],[100,85],[300,100]],h:0,b:[250,400]});
+const fresh=()=>({name:'New play',def:false,steps:[start()]});
+let plays=[fresh()],cur=0,s=0,anim=null,drag=null,sel=null,downloads=null;
+try{const x=JSON.parse(localStorage.getItem('plays'));if(x&&x.length)plays=x}catch(e){}
+const P=()=>plays[cur];
+function save(){try{localStorage.setItem('plays',JSON.stringify(plays))}catch(e){$('msg').textContent='This browser could not save your plays. Save a video before closing.'}}
+const ballAt=f=>f.h==null?f.b:[f.o[f.h][0]+17,f.o[f.h][1]+10];
+function line(a,b,dash){g.setLineDash(dash||[]);g.beginPath();g.moveTo(...a);g.lineTo(...b);g.stroke();g.setLineDash([])}
+function arc(x,y,r,a=0,b=7){g.beginPath();g.arc(x,y,r,a,b);g.stroke()}
+function disc(p,r,fill,text){g.fillStyle=fill;g.beginPath();g.arc(p[0],p[1],r,0,7);g.fill();g.fillStyle='#fff';g.textAlign='center';g.textBaseline='middle';g.font='700 18px Barlow,sans-serif';if(text)g.fillText(text,p[0],p[1]+1)}
+function half(){g.strokeStyle='#fff';g.strokeRect(190,0,120,190);arc(250,190,60);
+ line([52.5,0],[52.5,52]);line([447.5,0],[447.5,52]);arc(250,52,197.5,0,Math.PI);arc(250,470,60,Math.PI,2*Math.PI);
+ line([220,40],[280,40]);g.strokeStyle='#c8461b';arc(250,52,9);g.strokeStyle='#fff'}
+function face(f,prev,i){if(f.sa&&f.sa[i]!=null)return f.sa[i];
+ const q=prev&&prev.o[i],dx=q?f.o[i][0]-q[0]:0,dy=q?f.o[i][1]-q[1]:0;
+ return Math.hypot(dx,dy)>8?(Math.round(Math.atan2(-dy,dx)*12/Math.PI)*15+360)%360:90}
+function passer(f,prev){const passed=prev&&prev.h!=null&&prev.h!==f.h,i=passed?prev.h:f.h;
+ return i==null?null:{i,p:(passed?prev:f).o[i]}}
+function path(a,b,kind){
+ const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy);if(n<30)return;
+ const ux=dx/n,uy=dy/n,len=n-21,pt=(d,o=0)=>[a[0]+ux*d-uy*o,a[1]+uy*d+ux*o];
+ g.lineWidth=3;g.setLineDash(kind==='pass'?[9,7]:[]);g.beginPath();g.moveTo(...a);
+ if(kind==='dribble')for(let d=18;d<len-14;d+=2)g.lineTo(...pt(d,6*Math.sin((d-18)*Math.PI/11)));
+ g.lineTo(...pt(len));g.stroke();g.setLineDash([]);
+ if(kind!=='screen'){line(pt(len),pt(len-12,7));line(pt(len),pt(len-12,-7))}
+ g.lineWidth=3}
+function draw(f,prev,next,bars){
+ const L=P().full?940:470,H=(L+110)*2;if(cv.height!==H)cv.height=H;
+ g.setTransform(2,0,0,2,0,0);g.fillStyle='#14233b';g.fillRect(0,0,580,L+110);
+ g.fillStyle='#fff';g.textAlign='left';g.textBaseline='middle';g.font='700 20px "Barlow Condensed",sans-serif';
+ g.fillText(P().name+'  (step '+(s+1)+' of '+P().steps.length+')',10,16);
+ g.fillStyle='#a9774a';g.fillRect(0,30,580,L+80);
+ g.translate(40,70);g.fillStyle='#e2b77c';g.fillRect(0,0,500,L);
+ g.strokeStyle='#fff';g.lineWidth=3;g.strokeRect(0,0,500,L);half();
+ if(P().full){line([0,470],[500,470]);g.save();g.translate(0,940);g.scale(1,-1);half();g.restore()}
+ const to=next||f;
+ if(prev){const sc=to.sc||[];
+  prev.o.forEach((p,i)=>{g.strokeStyle='#14233b';
+   const moved=Math.hypot(to.o[i][0]-p[0],to.o[i][1]-p[1])>8;
+   if(moved){g.setLineDash([3,4]);arc(p[0],p[1],14);g.setLineDash([])}
+   if(moved)path(p,to.o[i],sc.includes(i)?'screen':prev.h===i&&to.h===i?'dribble':'cut')});
+  if(prev.h!==to.h||to.h==null){g.strokeStyle='#14233b';const u=ballAt(prev),v=ballAt(to);
+   if(Math.hypot(v[0]-u[0],v[1]-u[1])>8)path(prev.h==null?u:prev.o[prev.h],to.h==null?v:to.o[to.h],'pass')}}
+ g.strokeStyle='#14233b';
+ (bars||(to.sc||[]).map(i=>[to.o[i],face(to,prev,i)])).forEach(([q,deg])=>{const r=deg*Math.PI/180,c=Math.cos(r),n=-Math.sin(r),x=q[0]+c*24,y=q[1]+n*24;
+  g.lineWidth=5;line([x-n*17,y+c*17],[x+n*17,y-c*17])});
+ const from=passer(to,prev);
+ if(from!=null){g.lineWidth=2;g.globalAlpha=.6;(to.po||[]).forEach(i=>{if(i!==to.h&&i!==from.i)path(from.p,to.o[i],'pass')});g.globalAlpha=1;g.lineWidth=3}
+ if(P().def)f.d.forEach((p,i)=>disc(p,16,'#14233b','X'+(i+1)));
+ f.o.forEach((p,i)=>disc(p,18,'#c8461b',i+1));
+ if(!anim&&sel!=null){g.strokeStyle='#14233b';g.lineWidth=3;arc(f.o[sel][0],f.o[sel][1],23)}
+ const b=f.ball||ballAt(f);disc(b,10,'#7a3300');g.strokeStyle='#fff';g.lineWidth=1.5;arc(b[0],b[1],10);
+}
+function show(){if(!anim)draw(P().steps[s],P().steps[s-1])}
+function mark(){const f=P().steps[s],has=k=>sel!=null&&(f[k]||[]).includes(sel),on=has('sc');
+ $('scr').textContent=sel==null?'Screen (tap a player first)':(on?'Remove screen: ':'Set screen: ')+'player '+(sel+1);
+ $('scr').disabled=sel==null;
+ $('opt').textContent=has('po')?'Remove pass option':'Add pass option';
+ $('opt').disabled=sel==null||f.h==null||sel===f.h;
+ $('tm').value=sel==null?'':(f.t||{})[sel]||'';$('tm').disabled=sel==null||s===0;
+ $('turn').hidden=!on;if(on)$('deg').textContent='Faces '+face(f,P().steps[s-1],sel)+'°'}
+function turn(d){const f=P().steps[s];f.sa={...f.sa,[sel]:(face(f,P().steps[s-1],sel)+d+360)%360};save();mark();show()}
+function ui(){
+ $('list').replaceChildren(...plays.map((p,i)=>new Option(p.name,i,false,i===cur)));
+ $('name').value=P().name;
+ $('steps').replaceChildren(...P().steps.map((_,i)=>{const b=document.createElement('button');b.textContent='Step '+(i+1);b.className=i===s?'on':'';b.onclick=()=>{s=i;sel=null;ui()};return b}));
+ $('rm').disabled=P().steps.length<2;
+ $('def').textContent=P().def?'Hide defense':'Show defense';
+ $('size').textContent=P().full?'Show half court':'Show full court';
+ $('del').textContent='Delete play';mark();show();
+}
+function lock(v){document.querySelectorAll('button,select,input').forEach(e=>e.disabled=v)}
+function run(done){
+ const st=P().steps,T=+$('speed').value,H=500;let t0=null;anim=true;lock(true);
+ const mix=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k];
+ function tick(t){
+  t0??=t;const el=t-t0-H,n=st.length-1;
+  const i=Math.max(0,Math.min(n-1,Math.floor(el/T)));
+  let k=n?Math.max(0,Math.min(1,(el/T-i)/.75)):0;k=k*k*(3-2*k);
+  const a=st[i],b=st[i+1]||a;s=k>0?Math.min(i+1,n):i;
+  const m=n?Math.max(0,Math.min(1,(el/T-i)/.75)):0;
+  const K=a.o.map((_,j)=>{const t=(b.t||{})[j],x=Math.max(0,Math.min(1,t==='fast'?m*2:t==='late'?m*2-1:m));return x*x*(3-2*x)});
+  const O=a.o.map((p,j)=>mix(p,b.o[j],K[j]));
+  const still=j=>Math.hypot(b.o[j][0]-a.o[j][0],b.o[j][1]-a.o[j][1])<=8,bars=new Map();
+  (a.sc||[]).forEach(j=>{if(k<1&&still(j))bars.set(j,[a.o[j],face(a,st[i-1],j)])});
+  (b.sc||[]).forEach(j=>{if(K[j]===1||still(j))bars.set(j,[b.o[j],face(b,a,j)])});
+  draw({o:O,d:a.d.map((p,j)=>mix(p,b.d[j],k)),ball:a.h!=null&&a.h===b.h?[O[a.h][0]+17,O[a.h][1]+10]:mix(ballAt(a),ballAt(b),k)},k>0?a:null,b,[...bars.values()]);
+  if(el<n*T+900)requestAnimationFrame(tick);else{anim=null;lock(false);s=n;sel=null;ui();done&&done()}
+ }
+ requestAnimationFrame(tick);
+}
+const at=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*580/r.width-40,(e.clientY-r.top)*(cv.height/2)/r.height-70]};
+cv.onpointerdown=e=>{if(anim)return;const p=at(e),f=P().steps[s],near=q=>Math.hypot(q[0]-p[0],q[1]-p[1])<24;
+ if(near(ballAt(f))){f.b=ballAt(f);f.h=null;drag=f.b}else drag=f.o.find(near)||(P().def&&f.d.find(near))||null;
+ const j=f.o.indexOf(drag);sel=j<0?null:j;mark();
+ if(drag)cv.setPointerCapture(e.pointerId);show()};
+cv.onpointermove=e=>{if(!drag)return;const p=at(e);drag[0]=Math.max(-28,Math.min(528,p[0]));drag[1]=Math.max(-28,Math.min(P().full?968:498,p[1]));show()};
+cv.onpointerup=cv.onpointercancel=()=>{if(!drag)return;const f=P().steps[s];if(drag===f.b){const i=f.o.findIndex(q=>Math.hypot(q[0]-f.b[0],q[1]-f.b[1])<34);if(i>=0)f.h=i}drag=null;save();show()};
+$('scr').onclick=()=>{const f=P().steps[s],c=f.sc||[];f.sc=c.includes(sel)?c.filter(i=>i!==sel):[...c,sel];save();mark();show()};
+$('opt').onclick=()=>{const f=P().steps[s],c=f.po||[];f.po=c.includes(sel)?c.filter(i=>i!==sel):[...c,sel];save();mark();show()};
+$('ccw').onclick=()=>turn(15);$('cw').onclick=()=>turn(-15);
+$('tm').onchange=e=>{const f=P().steps[s];f.t={...f.t,[sel]:e.target.value};save()};
+$('exp').onclick=async()=>{const data=new Blob([JSON.stringify(plays)],{type:'application/json'}),filename='playbook.json';
+ try{if(downloads)await downloads.save({filename,data});else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click()}
+  $('msg').textContent='Exported your plays to '+filename}catch(e){$('msg').textContent='The plays were not exported. Try again.'}};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{const x=JSON.parse(await e.target.files[0].text());
+ if(!Array.isArray(x)||!x.length||!x.every(p=>typeof p.name==='string'&&p.steps?.length&&p.steps.every(f=>f.o?.length===5&&f.d?.length===5&&f.b)))throw 0;
+ cur=plays.length;plays.push(...x);s=0;sel=null;save();ui();$('msg').textContent='Imported plays: '+x.length
+ }catch(err){$('msg').textContent='That file is not a playbook export.'}e.target.value=''};
+$('add').onclick=()=>{const c=JSON.parse(JSON.stringify(P().steps[s]));delete c.sc;delete c.sa;delete c.po;delete c.t;P().steps.splice(s+1,0,c);s++;sel=null;save();ui();$('msg').textContent='Step '+(s+1)+' starts where the last one ended. Drag whoever moves.'};
+$('rm').onclick=()=>{P().steps.splice(s,1);sel=null;s=Math.max(0,s-1);save();ui()};
+$('def').onclick=()=>{P().def=!P().def;save();ui()};
+$('size').onclick=()=>{P().full=!P().full;save();ui();
+ if(!P().full&&P().steps.some(f=>[...f.o,...(P().def?f.d:[]),ballAt(f)].some(q=>q[1]>500)))$('msg').textContent='Some players or the ball are in the backcourt and hidden. Show full court to see them.'};
+$('new').onclick=()=>{plays.push(fresh());cur=plays.length-1;s=0;sel=null;save();ui()};
+$('del').onclick=e=>{if(e.target.textContent!=='Tap again to delete'){e.target.textContent='Tap again to delete';return}plays.splice(cur,1);if(!plays.length)plays=[fresh()];cur=0;s=0;sel=null;save();ui()};
+$('list').onchange=e=>{cur=+e.target.value;s=0;sel=null;ui()};
+$('name').onchange=e=>{P().name=e.target.value.trim()||'New play';save();ui()};
+$('play').onclick=()=>{s=0;run()};
+$('vid').onclick=()=>{
+ if(!window.MediaRecorder||!cv.captureStream){$('msg').textContent='This browser cannot record video. Try Chrome or Safari on a computer.';return}
+ const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+ const rec=new MediaRecorder(cv.captureStream(30),type?{mimeType:type}:{}),parts=[];
+ rec.ondataavailable=e=>parts.push(e.data);
+ rec.onstop=async()=>{
+  const blob=new Blob(parts,{type:rec.mimeType}),filename=(P().name.replace(/[^\w -]/g,'')||'play')+(rec.mimeType.includes('mp4')?'.mp4':'.webm');
+  try{if(downloads)await downloads.save({filename,data:blob});else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click()}
+   $('msg').textContent='Video ready: '+filename}catch(e){$('msg').textContent='The video was not saved. Press Save video to try again.'}
+ };
+ $('msg').textContent='Recording. Keep this tab open until it finishes.';
+ s=0;sel=null;anim=true;draw(P().steps[0]);rec.start();run(()=>rec.stop());
+};
+ui();document.fonts&&document.fonts.ready.then(show);
+window.claude?.use('downloads').then(d=>downloads=d);
+</script></body></html>
