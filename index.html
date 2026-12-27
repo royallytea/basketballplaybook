@@ -21,7 +21,7 @@ canvas{width:auto;max-width:100%;max-height:85vh;margin:auto;display:block;touch
 p{margin:8px 0;line-height:1.45}
 </style></head><body><main>
 <h1>Basketball playbook</h1>
-<div class="r"><select id="list" aria-label="Saved plays"></select><button id="new">New play</button><button id="del">Delete play</button></div>
+<div class="r"><select id="list" aria-label="Saved plays"></select><button id="new">New play</button><button id="dup">Duplicate play</button><button id="del">Delete play</button></div>
 <div class="r"><input id="name" aria-label="Play name"></div>
 <canvas id="c" width="1160" height="1160"></canvas>
 <div class="r" id="steps"></div>
@@ -151,6 +151,7 @@ $('rm').onclick=()=>{P().steps.splice(s,1);sel=null;s=Math.max(0,s-1);save();ui(
 $('def').onclick=()=>{P().def=!P().def;save();ui()};
 $('size').onclick=()=>{P().full=!P().full;save();ui();
  if(!P().full&&P().steps.some(f=>[...f.o,...(P().def?f.d:[]),ballAt(f)].some(q=>q[1]>500)))$('msg').textContent='Some players or the ball are in the backcourt and hidden. Show full court to see them.'};
+$('dup').onclick=()=>{const c=JSON.parse(JSON.stringify(P()));c.name+=' (copy)';plays.splice(cur+1,0,c);cur++;s=0;sel=null;save();ui();$('msg').textContent='You are now editing the copy. The original is unchanged.'};
 $('new').onclick=()=>{plays.push(fresh());cur=plays.length-1;s=0;sel=null;save();ui()};
 $('del').onclick=e=>{if(e.target.textContent!=='Tap again to delete'){e.target.textContent='Tap again to delete';return}plays.splice(cur,1);if(!plays.length)plays=[fresh()];cur=0;s=0;sel=null;save();ui()};
 $('list').onchange=e=>{cur=+e.target.value;s=0;sel=null;ui()};
