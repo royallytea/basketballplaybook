@@ -25,6 +25,7 @@ p{margin:8px 0;line-height:1.45}
 <div class="r"><input id="name" aria-label="Play name"></div>
 <canvas id="c" width="1160" height="1160"></canvas>
 <div class="r" id="steps"></div>
+<div class="r"><button id="um" disabled>Undo move</button><button id="pen">Draw mode: off</button><button id="undo" hidden>Undo line</button><button id="make" class="go" hidden>Make next step</button></div>
 <div class="r"><button id="add">Add next step</button><button id="rm">Remove step</button><button id="def">Show defense</button><button id="size">Show full court</button></div>
 <div class="r"><button id="play" class="go">Play animation</button><select id="speed" aria-label="Speed"><option value="2000">Slow</option><option value="1300" selected>Normal</option><option value="800">Fast</option></select><button id="vid">Save video</button></div>
 <div class="r"><button id="scr">Screen (tap a player first)</button><button id="opt">Add pass option</button></div>
@@ -89,13 +90,55 @@ function draw(f,prev,next,bars){
  if(!anim&&sel!=null){g.strokeStyle='#14233b';g.lineWidth=3;arc(f.o[sel][0],f.o[sel][1],23)}
  const b=f.ball||ballAt(f);disc(b,10,'#7a3300');g.strokeStyle='#fff';g.lineWidth=1.5;arc(b[0],b[1],10);
 }
-function show(){if(!anim)draw(P().steps[s],P().steps[s-1])}
+const hist=[],key=f=>JSON.stringify([f.o,f.d,f.h,f.h==null?f.b:0]);let held=null;
+let pen=false,ink=[],inkFor=null,stroke=null;
+function show(){if(anim)return;const f=P().steps[s];if(inkFor!==f){ink=[];inkFor=f}draw(f,P().steps[s-1]);
+ g.strokeStyle='#1a56c4';g.lineWidth=4;g.lineCap='round';ink.forEach(t=>{g.beginPath();t.forEach(q=>g.lineTo(...q));g.stroke()});g.lineCap='butt'}
+const gap=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+function read(){
+ const f=P().steps[s],c=JSON.parse(JSON.stringify(f));delete c.sc;delete c.sa;delete c.po;delete c.t;
+ const men=[...f.o.map((q,i)=>({k:'o',i,q})),...(P().def?f.d.map((q,i)=>({k:'d',i,q})):[])];
+ const moves=[],bars=[],holder=[];let lost=0;
+ const lines=group(ink);
+ lines.forEach(l=>{const t=l.p,a=t[0],z=t[t.length-1];
+  const who=men.filter(x=>gap(x.q,a)<32).sort((x,y)=>gap(x.q,a)-gap(y.q,a))[0];
+  if(!who||size(t)<18){lost++;return}
+  const item={...who,z,l,kind:l.n>2?'pass':wiggly(t)?'dribble':'solid'};
+  if(who.k==='o'&&who.i===f.h)holder.push(item);else{moves.push(item);c[who.k][who.i]=z}});
+ holder.forEach(({z,l,kind})=>{const r=kind==='pass'?48:32,j=kind==='dribble'?-1:c.o.findIndex((q,i)=>i!==f.h&&(gap(q,z)<r||gap(f.o[i],z)<r));
+  if(j>=0){if(c.h===f.h)c.h=j;else if(j!==c.h)(c.po??=[]).push(j)}else if(kind!=='pass'){c.o[f.h]=z;moves.push({k:'o',i:f.h,q:f.o[f.h],z,l})}else lost++});
+ lines.forEach(l=>l.bars.forEach(([a,z])=>{const m=moves.find(m=>m.l===l&&m.k==='o');if(!m)return;
+  const h=heading(l.p);let x=-(z[1]-a[1]),y=z[0]-a[0];if(x*h[0]+y*h[1]<0){x=-x;y=-y}
+  (c.sc??=[]).push(m.i);(c.sa??={})[m.i]=(Math.round(Math.atan2(-y,x)*12/Math.PI)*15+360)%360}));
+ return{c,lost,used:lines.length-lost}}
+const size=t=>t.reduce((n,q,i)=>i?n+gap(q,t[i-1]):0,0);
+function heading(t){const z=t[t.length-1];let i=t.length-1;while(i>0&&gap(t[i],z)<20)i--;const n=gap(t[i],z)||1;return[(z[0]-t[i][0])/n,(z[1]-t[i][1])/n]}
+function group(strokes){const out=[];
+ strokes.forEach(t=>{const a=t[0],z=t[t.length-1],len=size(t),chord=gap(a,z),mid=[(a[0]+z[0])/2,(a[1]+z[1])/2],last=out[out.length-1];
+  // next dash of a dashed line
+  if(last&&last.dashy&&len<60){const e=last.p[last.p.length-1],d=gap(e,a),h=heading(last.p);
+   if(d>3&&d<45&&((a[0]-e[0])*h[0]+(a[1]-e[1])*h[1])/d>.6&&Math.abs((z[0]-a[0])*h[0]+(z[1]-a[1])*h[1])/(chord||1)>.93){last.p.push(...t);last.n++;return}}
+  // screen bar: short, straight, centred on the end of a line and across it
+  const end=l=>l.p[l.p.length-1];
+  const l=out.filter(l=>{const e=end(l),h=heading(l.p),u=gap(a,e),v=gap(z,e);
+   return chord>8&&chord<110&&len<chord*1.5&&gap(mid,e)<45&&u>6&&v>6&&Math.abs(u-v)<chord*.7&&Math.abs((z[0]-a[0])*h[0]+(z[1]-a[1])*h[1])/chord<.92}).sort((x,y)=>gap(mid,end(x))-gap(mid,end(y)))[0];
+  if(l){l.bars.push([a,z]);return}
+  // finger lifted at a sharp turn: carry on the same line
+  const on=out.find(l=>gap(l.p[l.p.length-1],a)<22);
+  if(on){on.p.push(...t);on.dashy=false;return}
+  out.push({p:[...t],n:1,bars:[],dashy:len<60})});
+ return out}
+function wiggly(t){const q=[t[0]];t.forEach(x=>{if(gap(x,q[q.length-1])>=8)q.push(x)});
+ let sign=0,flips=0;for(let i=2;i<q.length;i++){const u=Math.atan2(q[i-1][1]-q[i-2][1],q[i-1][0]-q[i-2][0]),v=Math.atan2(q[i][1]-q[i-1][1],q[i][0]-q[i-1][0]),d=Math.atan2(Math.sin(v-u),Math.cos(v-u));
+  if(Math.abs(d)>.3){const n=Math.sign(d);if(sign&&n!==sign)flips++;sign=n}}
+ return flips>=3}
 function mark(){const f=P().steps[s],has=k=>sel!=null&&(f[k]||[]).includes(sel),on=has('sc');
  $('scr').textContent=sel==null?'Screen (tap a player first)':(on?'Remove screen: ':'Set screen: ')+'player '+(sel+1);
  $('scr').disabled=sel==null;
  $('opt').textContent=has('po')?'Remove pass option':'Add pass option';
  $('opt').disabled=sel==null||f.h==null||sel===f.h;
  $('tm').value=sel==null?'':(f.t||{})[sel]||'';$('tm').disabled=sel==null||s===0;
+ $('um').disabled=!hist.some(h=>P().steps.includes(h.f));$('um').hidden=pen;
  $('turn').hidden=!on;if(on)$('deg').textContent='Faces '+face(f,P().steps[s-1],sel)+'°'}
 function turn(d){const f=P().steps[s];f.sa={...f.sa,[sel]:(face(f,P().steps[s-1],sel)+d+360)%360};save();mark();show()}
 function ui(){
@@ -110,14 +153,13 @@ function ui(){
 function lock(v){document.querySelectorAll('button,select,input').forEach(e=>e.disabled=v)}
 function run(done){
  const st=P().steps,T=+$('speed').value,H=500;let t0=null;anim=true;lock(true);
- const mix=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k];
+ const mix=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k],clamp=x=>Math.max(0,Math.min(1,x)),ease=x=>x*x*(3-2*x);
  function tick(t){
   t0??=t;const el=t-t0-H,n=st.length-1;
   const i=Math.max(0,Math.min(n-1,Math.floor(el/T)));
-  let k=n?Math.max(0,Math.min(1,(el/T-i)/.75)):0;k=k*k*(3-2*k);
+  const m=n?clamp((el/T-i)/.75):0,k=ease(m);
   const a=st[i],b=st[i+1]||a;s=k>0?Math.min(i+1,n):i;
-  const m=n?Math.max(0,Math.min(1,(el/T-i)/.75)):0;
-  const K=a.o.map((_,j)=>{const t=(b.t||{})[j],x=Math.max(0,Math.min(1,t==='fast'?m*2:t==='late'?m*2-1:m));return x*x*(3-2*x)});
+  const K=a.o.map((_,j)=>{const q=(b.t||{})[j];return ease(clamp(q==='fast'?m*2:q==='late'?m*2-1:m))});
   const O=a.o.map((p,j)=>mix(p,b.o[j],K[j]));
   const still=j=>Math.hypot(b.o[j][0]-a.o[j][0],b.o[j][1]-a.o[j][1])<=8,bars=new Map();
   (a.sc||[]).forEach(j=>{if(k<1&&still(j))bars.set(j,[a.o[j],face(a,st[i-1],j)])});
@@ -128,12 +170,12 @@ function run(done){
  requestAnimationFrame(tick);
 }
 const at=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*580/r.width-40,(e.clientY-r.top)*(cv.height/2)/r.height-70]};
-cv.onpointerdown=e=>{if(anim)return;const p=at(e),f=P().steps[s],near=q=>Math.hypot(q[0]-p[0],q[1]-p[1])<24;
+cv.onpointerdown=e=>{if(anim||!e.isPrimary)return;if(pen){show();stroke=[at(e)];ink.push(stroke);cv.setPointerCapture(e.pointerId);return}const p=at(e),f=P().steps[s];held={f,k:key(f),was:JSON.stringify({o:f.o,d:f.d,h:f.h,b:f.b})};const near=q=>Math.hypot(q[0]-p[0],q[1]-p[1])<24;
  if(near(ballAt(f))){f.b=ballAt(f);f.h=null;drag=f.b}else drag=f.o.find(near)||(P().def&&f.d.find(near))||null;
  const j=f.o.indexOf(drag);sel=j<0?null:j;mark();
  if(drag)cv.setPointerCapture(e.pointerId);show()};
-cv.onpointermove=e=>{if(!drag)return;const p=at(e);drag[0]=Math.max(-28,Math.min(528,p[0]));drag[1]=Math.max(-28,Math.min(P().full?968:498,p[1]));show()};
-cv.onpointerup=cv.onpointercancel=()=>{if(!drag)return;const f=P().steps[s];if(drag===f.b){const i=f.o.findIndex(q=>Math.hypot(q[0]-f.b[0],q[1]-f.b[1])<34);if(i>=0)f.h=i}drag=null;save();show()};
+cv.onpointermove=e=>{if(stroke&&e.isPrimary){stroke.push(at(e));show();return}if(!drag)return;const p=at(e);drag[0]=Math.max(-28,Math.min(528,p[0]));drag[1]=Math.max(-28,Math.min(P().full?968:498,p[1]));show()};
+cv.onpointerup=cv.onpointercancel=()=>{stroke=null;if(!drag)return;const f=P().steps[s];if(drag===f.b){const i=f.o.findIndex(q=>Math.hypot(q[0]-f.b[0],q[1]-f.b[1])<34);if(i>=0)f.h=i}drag=null;if(held&&key(held.f)!==held.k)hist.push(held);held=null;save();mark();show()};
 $('scr').onclick=()=>{const f=P().steps[s],c=f.sc||[];f.sc=c.includes(sel)?c.filter(i=>i!==sel):[...c,sel];save();mark();show()};
 $('opt').onclick=()=>{const f=P().steps[s],c=f.po||[];f.po=c.includes(sel)?c.filter(i=>i!==sel):[...c,sel];save();mark();show()};
 $('ccw').onclick=()=>turn(15);$('cw').onclick=()=>turn(-15);
@@ -146,6 +188,13 @@ $('file').onchange=async e=>{try{const x=JSON.parse(await e.target.files[0].text
  if(!Array.isArray(x)||!x.length||!x.every(p=>typeof p.name==='string'&&p.steps?.length&&p.steps.every(f=>f.o?.length===5&&f.d?.length===5&&f.b)))throw 0;
  cur=plays.length;plays.push(...x);s=0;sel=null;save();ui();$('msg').textContent='Imported plays: '+x.length
  }catch(err){$('msg').textContent='That file is not a playbook export.'}e.target.value=''};
+$('pen').onclick=()=>{pen=!pen;sel=null;ink=[];$('pen').textContent='Draw mode: '+(pen?'on':'off');$('pen').className=pen?'on':'';$('undo').hidden=$('make').hidden=!pen;mark();show();
+ $('msg').textContent=pen?'Start on a player. Solid: cut. Squiggle: dribble. Dashes: pass. Short bar across the end: screen.':'Drag players to move them.'};
+$('undo').onclick=()=>{ink.pop();show()};
+$('make').onclick=()=>{const r=read();if(!r.used){$('msg').textContent='No lines to read. Start each line on a player.';return}
+ P().steps.splice(s+1,0,r.c);s++;sel=null;save();ui();$('msg').textContent='Step '+(s+1)+' created.'+(r.lost?' Lines not understood: '+r.lost+'.':'')};
+$('um').onclick=()=>{for(let i=hist.length-1;i>=0;i--){const n=P().steps.indexOf(hist[i].f);if(n<0)continue;
+ Object.assign(hist[i].f,JSON.parse(hist[i].was));hist.splice(i,1);s=n;sel=null;save();ui();$('msg').textContent='Move undone on step '+(n+1)+'.';return}};
 $('add').onclick=()=>{const c=JSON.parse(JSON.stringify(P().steps[s]));delete c.sc;delete c.sa;delete c.po;delete c.t;P().steps.splice(s+1,0,c);s++;sel=null;save();ui();$('msg').textContent='Step '+(s+1)+' starts where the last one ended. Drag whoever moves.'};
 $('rm').onclick=()=>{P().steps.splice(s,1);sel=null;s=Math.max(0,s-1);save();ui()};
 $('def').onclick=()=>{P().def=!P().def;save();ui()};
@@ -171,5 +220,5 @@ $('vid').onclick=()=>{
  s=0;sel=null;anim=true;draw(P().steps[0]);rec.start();run(()=>rec.stop());
 };
 ui();document.fonts&&document.fonts.ready.then(show);
-window.claude?.use('downloads').then(d=>downloads=d);
+window.claude?.use?.('downloads')?.then(d=>downloads=d).catch(()=>{});
 </script></body></html>
